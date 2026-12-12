@@ -22,7 +22,7 @@ release downloads to objects.githubusercontent.com).
 
 ## What the CLI does
 
-One JavaScript file (`arcline.mjs`, about 450 lines), Node built-ins only. It contacts:
+One JavaScript file (`arcline.mjs`, about 525 lines), Node built-ins only. It contacts:
 
 | Host | When | What |
 | --- | --- | --- |
@@ -40,7 +40,9 @@ It writes only inside `~/.arcline/` (the folder is 0700: only you; the JSON file
 
 Plus the mp4 you asked for, where you said (`-o`, default `<folder>.mp4`).
 
-It runs no other programs, except your browser once during `arcline login` (`open` / `xdg-open` / `start`).
+The CLI opens your browser for sign-in. If you have no plan, it asks before opening plan options.
+`arcline billing start` and `arcline billing manage` open Arcline settings in a terminal.
+The CLI key can read plan details. Only your browser session can start checkout or manage a subscription.
 
 ## Sign-in and keys
 

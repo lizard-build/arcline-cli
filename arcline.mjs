@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.2.4';
+const VERSION = '0.3.0';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -83,6 +83,7 @@ const api = async (method, p, {key, body, raw, type, ok = [200]} = {}) => {
 	} catch {}
 	if (!ok.includes(r.status)) {
 		const e = new Error(clean(j?.error) || `${method} ${p}: HTTP ${r.status}`);
+		if (r.status === 402) e.message += ' Check your plan with arcline billing.';
 		e.status = r.status;
 		throw e;
 	}
@@ -97,16 +98,17 @@ const needKey = () => {
 };
 
 // ---------------------------------------------------------------- login
-// Opens only Arcline's own approval page, never a scheme or host the server chose; on Windows without cmd.exe,
+// Opens only Arcline's approval page or the fixed billing settings URL, never a scheme or host the server chose; on Windows without cmd.exe,
 // which would read &, | and ^ in the URL as commands.
-const openUrl = (u) => {
+const openUrl = (u, billingPage = false) => {
 	let url;
 	try {
 		url = new URL(u);
 	} catch {
 		return;
 	}
-	if (url.origin !== new URL(ORIGIN).origin || url.pathname !== '/api/cli/approve' || url.href !== u || !/^[\w:/.?=&%-]+$/.test(u)) return;
+	if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+	if (billingPage ? u !== settings : url.origin !== new URL(ORIGIN).origin || url.pathname !== '/api/cli/approve' || url.href !== u || !/^[\w:/.?=&%-]+$/.test(u)) return;
 	const cmd = process.platform === 'darwin' ? ['open', [u]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', u]] : ['xdg-open', [u]];
 	try {
 		const ch = spawn(cmd[0], cmd[1], {stdio: 'ignore', detached: true});
@@ -141,10 +143,53 @@ async function login() {
 	die('the sign-in expired. Run arcline login again.');
 }
 
+const settings = new URL('/#app/settings', ORIGIN).href;
+const canPrompt = () => process.stdin.isTTY && process.stdout.isTTY && tty && !process.env.CI;
+
+async function billing(action = 'status', json = false) {
+	if (!['status', 'start', 'manage', 'login'].includes(action)) die('Run arcline billing [status|start|manage] [--json]');
+	const {data: b} = await api('GET', '/api/cli/billing', {key: needKey()});
+	if (json) return console.log(JSON.stringify({...b, url: settings}));
+	const plans = b.plans;
+	const current = plans.find(p => p.id === b.plan);
+	const price = p => `$${Number(p.usd)}/month · ${Number(p.credits).toLocaleString('en-US')} credits/month`;
+	const date = d => new Date(d).toLocaleDateString('en-US', {dateStyle: 'medium'});
+	say(`${bold(Number(b.balance).toFixed(2))} credits left`);
+	if (b.plan) {
+		say(`${bold(clean(current?.name || b.plan))} · ${clean(b.status)}${current ? ' · ' + price(current) : ''}`);
+		if (b.status === 'past_due' || b.status === 'incomplete') say('Check your payment method in billing settings.');
+		else if (b.cancelAtPeriodEnd) say(b.periodEnd ? `Ends on ${date(b.periodEnd)}.` : 'Ends after this billing period.');
+		else if (b.status === 'trialing' && b.trialEnd) say(`Free trial ends on ${date(b.trialEnd)}.`);
+		else if (b.periodEnd) say(`Renews on ${date(b.periodEnd)}.`);
+		if (b.balance <= 0) say('No credits left. Run arcline billing manage to review your plan.');
+	} else if (b.on) {
+		say('No plan yet.');
+		for (const p of plans) {
+			const trial = b.trialAvailable && p.trialDays > 0 ? ` · ${Number(p.trialDays)} days free if you select the trial` : '';
+			say(`  ${bold(clean(p.name))} · ${price(p)}${trial}`);
+		}
+	}
+	if (!b.on) return say('Billing is unavailable right now.');
+	if (action === 'login' && b.plan) return;
+	say(`${b.plan ? 'Manage your plan' : 'Choose a plan'} in your browser: ${clean(settings)}`);
+	if (action === 'status' || !canPrompt()) return;
+	if (action === 'login') {
+		const rl = readline.createInterface({input: process.stdin, output: process.stderr});
+		const answer = await new Promise(resolve => {
+			rl.once('close', () => resolve(''));
+			rl.once('SIGINT', () => rl.close());
+			rl.question('Open plans in your browser now? [y/N] ', resolve);
+		});
+		rl.close();
+		if (!/^y(es)?$/i.test(answer.trim())) return say('Later: arcline billing start');
+	}
+	openUrl(settings, true);
+}
+
 async function credits() {
 	const {data} = await api('GET', '/api/cli/me', {key: needKey()}).catch((e) => die(e.message));
 	say(`${bold(clean(data.user.name))}${data.user.email ? dim(` (${clean(data.user.email)})`) : ''}`);
-	say(`${bold(Number(data.balance).toFixed(2))} credits ${dim('(1 credit = $0.01)')}`);
+	say(`${bold(Number(data.balance).toFixed(2))} credits ${dim('(arcline billing for plan details)')}`);
 }
 
 function logout() {
@@ -449,6 +494,9 @@ const HELP = `${bold('arcline')} ${dim(VERSION)}: render videos made with code o
       -o, --out <file>       where to save the mp4 (default: <folder>.mp4)
       --entry <file>         the entry file, when the folder has several
       -y, --yes              upload a new folder without asking (lists its files first)
+  arcline billing [--json]   plan, trial eligibility and credits
+  arcline billing start      choose a plan or trial in your browser
+  arcline billing manage     manage your subscription in your browser
   arcline credits            your balance
   arcline logout             forget the key on this computer
   arcline update             update now (it checks once a day by itself; ARCLINE_NO_UPDATE=1 turns that off)
@@ -460,7 +508,14 @@ const [cmd, ...rest] = process.argv.slice(2);
 const args = parse(rest);
 const pendingUpdate = ['update', 'verify', '--version', '-v'].includes(cmd) ? null : autoUpdate();
 try {
-	if (cmd === 'login') await login();
+	if (cmd === 'login') {
+		await login();
+		await billing('login').catch(() => say('Could not read your plan. Try arcline billing later.'));
+	}
+	else if (cmd === 'billing') {
+		if (args._.length > 1 || args._[0] === 'login') die('Run arcline billing [status|start|manage] [--json]');
+		await billing(args._[0], args.json);
+	}
 	else if (cmd === 'render') await render(args);
 	else if (cmd === 'credits' || cmd === 'whoami') await credits();
 	else if (cmd === 'logout') logout();

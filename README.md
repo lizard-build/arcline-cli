@@ -19,6 +19,9 @@ Needs Node.js 18 or newer. One file, no dependencies: the installer puts it in `
 | --- | --- |
 | `arcline login` | Opens arcline.video to sign in with Google and gives this computer its own key (`~/.arcline/config.json`). |
 | `arcline render [path]` | Uploads a project folder and renders it in the cloud, with progress, then saves the mp4 (`-o file.mp4`, default `<folder>.mp4`). The path may be the folder or its `scene.mjs` / `video.json`; `--entry <file>` picks one. |
+| `arcline billing` | Show your plan, credits and available trial. Add `--json` for scripts. |
+| `arcline billing start` | Choose a plan or an eligible trial in Arcline settings. |
+| `arcline billing manage` | Open settings to manage payment details or change plans. |
 | `arcline credits` | Your balance. |
 | `arcline logout` | Forgets the key on this computer. Keys can also be revoked on arcline.video. |
 | `arcline verify` | Checks the installed file's sha256 against its GitHub release and arcline.video's manifest. |
@@ -30,7 +33,7 @@ A project is a folder with a 2D scene (`scene.mjs`) or a web-page or three.js fi
 uploading (`--yes` skips the question). Each folder keeps one Arcline project between renders
 (`~/.arcline/projects.json`).
 
-Renders are paid in credits for the machine time they use (1 credit = $0.01), failed ones too.
+Renders are paid in credits for the machine time they use, failed ones too.
 
 ## Environment
 
@@ -38,6 +41,13 @@ Renders are paid in credits for the machine time they use (1 credit = $0.01), fa
 - `ARCLINE_URL`: another Arcline server (default `https://arcline.video`).
 - `ARCLINE_HOME`: where config and the binary live (default `~/.arcline`).
 - `ARCLINE_NO_UPDATE=1`: no automatic updates (also off when `CI` is set).
+
+## Billing
+
+After sign-in, Arcline offers to open plan options if you have no plan. Press Enter to skip.
+Choose the trial explicitly in your browser. A paid subscription starts today.
+If you already have a subscription, Arcline shows its status and balance.
+In CI or without a terminal, billing commands print a link. They never start checkout.
 
 ## Release
 
