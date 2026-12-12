@@ -2,7 +2,7 @@
 // Arcline CLI: render videos made with code on Arcline's cloud.
 //
 //   arcline login                 sign in with Google in the browser
-//   arcline render [path]         render a project folder (or its scene.mjs / video.json) -> <folder>.mp4
+//   arcline render [path]         render a project folder (or its scene.mjs / video.json) -> video link
 //   arcline credits               your balance
 //   arcline logout                forget the key on this computer
 //   arcline update                update now (it also updates itself, checking at most once a day)
@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -303,7 +303,8 @@ async function render(args) {
 	}
 	entry = entry || findEntry(dir);
 	if (!entry) die(`no scene.mjs or video.json in ${dir}. Pass the file, or --entry <file>.`);
-	const out = path.resolve(args.o || args.out || `${path.basename(dir) || 'video'}.mp4`);
+	const output = args.o || args.out;
+	const out = output || args.download ? path.resolve(output || `${path.basename(dir) || 'video'}.mp4`) : null;
 
 	// One Arcline project per folder, kept between renders (only changed files matter to it).
 	const all = readJson(PROJECTS, {});
@@ -363,13 +364,20 @@ async function render(args) {
 		}
 		if (tty) process.stderr.write('\r\x1b[2K');
 		if (st.status !== 'done') die(`the render failed: ${clean(st.error || st.status)}${st.credits ? ` (${st.credits} credits used)` : ''}`);
+		say(`${green('Done')} ${dim(`${st.seconds ? `${Number(st.seconds).toFixed(1)} s video, ` : ''}${secs} s, ${st.credits ?? 0} credits`)}`);
+		// Print the player URL before any optional download. Keep stdout usable in scripts.
+		const link = st.share || st.video || st.link;
+		if (link) {
+			if (!st.share) say(st.video ? 'Temporary video link:' : 'Video API link (requires a project key):');
+			console.log(clean(link).replace(/[\r\n]/g, ''));
+		} else {
+			say(`No video link returned for render ${clean(rn.id)}. Check ${ORIGIN}/#app/renders`);
+		}
+		if (!out) return;
 		const r = await fetch(st.video || `${ORIGIN}/api/v1/projects/${proj.id}/renders/${rn.id}/video.mp4`, {headers: st.video ? {} : {Authorization: `Bearer ${proj.key}`}});
-		if (!r.ok) die(`could not download the video (HTTP ${r.status}). Link: ${clean(st.share || st.link)}`);
+		if (!r.ok) die(`could not download the video (HTTP ${r.status}).`);
 		fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
-		say(`${green('Done')} ${bold(path.relative(process.cwd(), out) || out)} ${dim(`${st.seconds ? `${Number(st.seconds).toFixed(1)} s video, ` : ''}${secs} s, ${st.credits ?? 0} credits`)}`);
-		// The render's own link: opens only this video, safe to send to anyone.
-		if (st.share) say(`Share: ${clean(st.share)}`);
-		else if (st.link) say(dim(st.link));
+		say(`Saved ${bold(path.relative(process.cwd(), out) || out)}`);
 		return;
 	}
 }
@@ -480,7 +488,10 @@ const parse = (argv) => {
 	const a = {_: []};
 	for (let i = 0; i < argv.length; i++) {
 		const s = argv[i];
-		if (s === '-o' || s === '--out' || s === '--entry') a[s.replace(/^-+/, '')] = argv[++i];
+		if (s === '-o' || s === '--out' || s === '--entry') {
+			if (!argv[i + 1] || argv[i + 1].startsWith('-')) die(`${s} needs a file path`);
+			a[s.replace(/^-+/, '')] = argv[++i];
+		}
 		else if (s === '-y') a.yes = true;
 		else if (s.startsWith('--')) a[s.slice(2)] = true;
 		else a._.push(s);
@@ -490,8 +501,9 @@ const parse = (argv) => {
 const HELP = `${bold('arcline')} ${dim(VERSION)}: render videos made with code on Arcline
 
   arcline login              sign in with Google (opens the browser)
-  arcline render [path]      render a folder, or its scene.mjs / video.json
-      -o, --out <file>       where to save the mp4 (default: <folder>.mp4)
+  arcline render [path]      render in the cloud and print the video link
+      --download             also save <folder>.mp4
+      -o, --out <file>       also save the mp4 at this path
       --entry <file>         the entry file, when the folder has several
       -y, --yes              upload a new folder without asking (lists its files first)
   arcline billing [--json]   plan, trial eligibility and credits

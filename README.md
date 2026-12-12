@@ -5,7 +5,7 @@ Render videos made with code on [Arcline](https://arcline.video)'s cloud, from y
 ```sh
 curl -fsSL https://arcline.video/install.sh | sh
 arcline login                 # sign in with Google in the browser
-arcline render my-video/      # -> my-video.mp4
+arcline render my-video/      # prints a video link
 ```
 
 **Is it safe to install?** [SECURITY.md](SECURITY.md) says exactly what the installer and the CLI do, what they
@@ -18,7 +18,7 @@ Needs Node.js 18 or newer. One file, no dependencies: the installer puts it in `
 | Command | What it does |
 | --- | --- |
 | `arcline login` | Opens arcline.video to sign in with Google and gives this computer its own key (`~/.arcline/config.json`). |
-| `arcline render [path]` | Uploads a project folder and renders it in the cloud, with progress, then saves the mp4 (`-o file.mp4`, default `<folder>.mp4`). The path may be the folder or its `scene.mjs` / `video.json`; `--entry <file>` picks one. |
+| `arcline render [path]` | Uploads a project folder and renders it in the cloud, with progress, then prints a video link. Add `--download` to save `<folder>.mp4` or `-o file.mp4` to choose the path. The path may be the folder or its `scene.mjs` / `video.json`; `--entry <file>` picks one. |
 | `arcline billing` | Show your plan, credits and available trial. Add `--json` for scripts. |
 | `arcline billing start` | Choose a plan or an eligible trial in Arcline settings. |
 | `arcline billing manage` | Open settings to manage payment details or change plans. |
@@ -32,6 +32,8 @@ A project is a folder with a 2D scene (`scene.mjs`) or a web-page or three.js fi
 (`secrets.json`, `*.key`, `private/`, `data/**/*.csv`). The first render of a folder lists its files and asks before
 uploading (`--yes` skips the question). Each folder keeps one Arcline project between renders
 (`~/.arcline/projects.json`).
+
+Anyone with the link can watch that video. Save it from the player later without rendering again. Scripts can capture the link from stdout. Progress goes to stderr.
 
 Renders are paid in credits for the machine time they use, failed ones too.
 

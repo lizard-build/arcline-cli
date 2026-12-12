@@ -29,7 +29,7 @@ One JavaScript file (`arcline.mjs`, about 525 lines), Node built-ins only. It co
 | arcline.video | every command | the Arcline API (sign-in, upload, render, credits) |
 | arcline.video | once a day | `cli/latest.json`, the update check |
 | github.com (objects.githubusercontent.com) | updates, `arcline verify` | the release file |
-| the video's storage link | after a render | downloads your mp4 |
+| the video's storage link | only with `--download` or `-o` | downloads your mp4 |
 
 It writes only inside `~/.arcline/` (the folder is 0700: only you; the JSON files are 0600):
 
@@ -38,7 +38,7 @@ It writes only inside `~/.arcline/` (the folder is 0700: only you; the JSON file
 - `update.json`: when it last checked for updates.
 - `bin/arcline`: itself (replaced on update).
 
-Plus the mp4 you asked for, where you said (`-o`, default `<folder>.mp4`).
+The CLI prints a link to the finished video. Anyone with the link can watch that video, so keep it out of public logs if it is private. Only `--download` or `-o <file>` saves an mp4 locally.
 
 The CLI opens your browser for sign-in. If you have no plan, it asks before opening plan options.
 `arcline billing start` and `arcline billing manage` open Arcline settings in a terminal.
