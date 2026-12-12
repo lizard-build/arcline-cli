@@ -18,10 +18,13 @@ Needs Node.js 18 or newer. One file, no dependencies: the installer puts it in `
 | `arcline render [path]` | Uploads a project folder and renders it in the cloud, with progress, then saves the mp4 (`-o file.mp4`, default `<folder>.mp4`). The path may be the folder or its `scene.mjs` / `video.json`; `--entry <file>` picks one. |
 | `arcline credits` | Your balance. |
 | `arcline logout` | Forgets the key on this computer. Keys can also be revoked on arcline.video. |
+| `arcline update` | Updates now. It also updates itself, checking at most once a day (`ARCLINE_NO_UPDATE=1` turns that off). |
 
 A project is a folder with a 2D scene (`scene.mjs`) or a web-page or three.js film (`video.json` + its page).
-`node_modules`, dot-files and rendered videos are not uploaded. Each folder keeps one Arcline project between
-renders (`~/.arcline/projects.json`).
+`node_modules`, dot-files and rendered videos are not uploaded; list more in an `.arclineignore` in the folder
+(`secrets.json`, `*.key`, `private/`, `data/**/*.csv`). The first render of a folder lists its files and asks before
+uploading (`--yes` skips the question). Each folder keeps one Arcline project between renders
+(`~/.arcline/projects.json`).
 
 Renders are paid in credits for the machine time they use (1 credit = $0.01), failed ones too.
 
@@ -30,7 +33,11 @@ Renders are paid in credits for the machine time they use (1 credit = $0.01), fa
 - `ARCLINE_KEY`: use this key instead of the one saved by `arcline login` (CI).
 - `ARCLINE_URL`: another Arcline server (default `https://arcline.video`).
 - `ARCLINE_HOME`: where config and the binary live (default `~/.arcline`).
+- `ARCLINE_NO_UPDATE=1`: no automatic updates (also off when `CI` is set).
 
 ## Release
 
-Publish a GitHub release with `arcline.mjs` attached; the installer always takes the latest release's file.
+1. Bump `VERSION` in `arcline.mjs`, commit, and publish a GitHub release `vX.Y.Z` with `arcline.mjs` attached.
+2. Put its version, download URL and sha256 in `cli/latest.json` of `lizard-build/arcline-web` (served at
+   https://arcline.video/cli/latest.json). Installs and auto-updates take a file only when its sha256 matches
+   that manifest, so a release changed on GitHub alone is never installed.

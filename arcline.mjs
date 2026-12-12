@@ -5,19 +5,27 @@
 //   arcline render [path]         render a project folder (or its scene.mjs / video.json) -> <folder>.mp4
 //   arcline credits               your balance
 //   arcline logout                forget the key on this computer
+//   arcline update                update now (it also updates itself, checking at most once a day)
 //
 // One file, no dependencies, Node 18+. Install: curl -fsSL https://arcline.video/install.sh | sh
+// Updates: https://arcline.video/cli/latest.json names the version and the sha256 of its file; the file comes from
+// this repo's GitHub release and is used only if its sha256 matches. ARCLINE_NO_UPDATE=1 turns updates off.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {spawn} from 'node:child_process';
+import crypto from 'node:crypto';
+import readline from 'node:readline';
+import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
 const PROJECTS = path.join(HOME, 'projects.json');
+const UPDATE_STATE = path.join(HOME, 'update.json');
+const MANIFEST = process.env.ARCLINE_MANIFEST || `${ORIGIN}/cli/latest.json`;
 
 const tty = process.stderr.isTTY;
 const c = (n) => (s) => (tty ? `\x1b[${n}m${s}\x1b[0m` : String(s));
@@ -128,12 +136,45 @@ function logout() {
 
 // ---------------------------------------------------------------- packing a project (ustar + gzip)
 const SKIP_DIRS = new Set(['node_modules', '.git', '.out', '.cache', 'dist', 'build', 'out']);
+// .arclineignore in the project folder: one pattern a line, # comments. `secrets.json`, `*.key`, `private/`,
+// `data/**/*.csv`; a pattern without a slash matches that name in any folder, `/x` only at the top.
+const globRe = (g) => {
+	let r = '';
+	for (let i = 0; i < g.length; i++) {
+		const ch = g[i];
+		if (ch === '*' && g[i + 1] === '*') {
+			r += g[i + 2] === '/' ? '(?:.*/)?' : '.*';
+			i += g[i + 2] === '/' ? 2 : 1;
+		} else if (ch === '*') r += '[^/]*';
+		else if (ch === '?') r += '[^/]';
+		else r += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+	}
+	return r;
+};
+const ignoreOf = (root) => {
+	let text = '';
+	try {
+		text = fs.readFileSync(path.join(root, '.arclineignore'), 'utf8');
+	} catch {
+		return () => false;
+	}
+	const res = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+		const dir = l.endsWith('/');
+		let g = l.replace(/\/+$/, '');
+		const anchored = g.startsWith('/') || g.includes('/');
+		g = g.replace(/^\//, '');
+		return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${globRe(g)}${dir ? '/' : '(?:/|$)'}`);
+	});
+	return (rel, isDir) => res.some((re) => re.test(isDir ? `${rel}/` : rel));
+};
 const walk = (root) => {
 	const files = [];
+	const ignored = ignoreOf(root);
 	const go = (dir, rel) => {
 		for (const e of fs.readdirSync(dir, {withFileTypes: true})) {
 			if (e.name.startsWith('.')) continue;
 			const full = path.join(dir, e.name), r = rel ? `${rel}/${e.name}` : e.name;
+			if (ignored(r, e.isDirectory())) continue;
 			if (e.isDirectory()) {
 				if (!SKIP_DIRS.has(e.name)) go(full, r);
 			} else if (e.isFile() && !/\.(mp4|mov|mkv|webm)$/i.test(e.name)) files.push([r, full]); // rendered videos stay home
@@ -170,16 +211,17 @@ const tarHeader = (name, size, mtime) => {
 	return h;
 };
 const pack = (root) => {
-	const parts = [];
+	const parts = [], sizes = [];
 	let bytes = 0;
 	const files = walk(root);
 	for (const [rel, full] of files) {
 		const data = fs.readFileSync(full);
+		sizes.push([rel, data.length]);
 		bytes += data.length;
 		parts.push(tarHeader(rel, data.length, fs.statSync(full).mtimeMs), data, Buffer.alloc((512 - (data.length % 512)) % 512));
 	}
 	parts.push(Buffer.alloc(1024));
-	return {gz: zlib.gzipSync(Buffer.concat(parts)), files: files.length, bytes};
+	return {gz: zlib.gzipSync(Buffer.concat(parts)), files: files.length, bytes, sizes};
 };
 
 // ---------------------------------------------------------------- render
@@ -214,6 +256,18 @@ async function render(args) {
 		}
 	}
 	if (!proj) {
+		// The first upload of this folder: say exactly what leaves this computer.
+		say(`\nThese files go to Arcline ${dim('(dot-files, node_modules and videos never do; add more to .arclineignore)')}:`);
+		const shown = pk.sizes.slice(0, 40);
+		for (const [rel, n] of shown) say(`  ${rel} ${dim(fmtMB(n))}`);
+		if (pk.sizes.length > shown.length) say(dim(`  ...and ${pk.sizes.length - shown.length} more`));
+		if (!args.yes && !args.y) {
+			if (!process.stdin.isTTY) die('this folder was never uploaded. Check the list above, then run again with --yes.');
+			const rl = readline.createInterface({input: process.stdin, output: process.stderr});
+			const a = await new Promise((r) => rl.question(`Upload ${pk.files} files (${fmtMB(pk.bytes)})? [Y/n] `, r));
+			rl.close();
+			if (/^n/i.test(a.trim())) die('nothing was uploaded.', 1);
+		}
 		const {data} = await api('POST', '/api/cli/projects', {key, body: {title: path.basename(dir)}}).catch((e) => die(e.message));
 		proj = {id: data.id, key: data.key};
 		all[dir] = proj;
@@ -254,12 +308,78 @@ async function render(args) {
 	}
 }
 
+// ---------------------------------------------------------------- updates
+const newer = (a, b) => {
+	const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+	for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+	return false;
+};
+const SELF = (() => {
+	try {
+		return fs.realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return null;
+	}
+})();
+// Downloads the manifest's version, checks its sha256 and replaces this file. Returns the new version or null.
+async function updateTo(m) {
+	if (!SELF || !/^\d+\.\d+\.\d+$/.test(m.version) || !/^[0-9a-f]{64}$/.test(m.sha256) || !/^https:\/\/github\.com\/lizard-build\/arcline-cli\/releases\/download\//.test(m.url))
+		throw new Error('the update manifest is not valid');
+	const r = await fetch(m.url, {signal: AbortSignal.timeout(30_000)});
+	if (!r.ok) throw new Error(`download failed (HTTP ${r.status})`);
+	const buf = Buffer.from(await r.arrayBuffer());
+	if (crypto.createHash('sha256').update(buf).digest('hex') !== m.sha256) throw new Error('the download does not match its sha256; not installed');
+	if (!buf.subarray(0, 20).toString().startsWith('#!/usr/bin/env node')) throw new Error('the download is not the Arcline CLI');
+	const tmp = `${SELF}.new-${process.pid}`;
+	fs.writeFileSync(tmp, buf, {mode: 0o755});
+	fs.renameSync(tmp, SELF);
+	return m.version;
+}
+const manifest = async (ms) => {
+	const r = await fetch(MANIFEST, {signal: AbortSignal.timeout(ms), headers: {'User-Agent': `arcline-cli/${VERSION}`}});
+	if (!r.ok) throw new Error(`HTTP ${r.status}`);
+	return r.json();
+};
+// Once a day at most, never in CI or when switched off; never slows a command down by more than a moment.
+function autoUpdate() {
+	if (process.env.ARCLINE_NO_UPDATE || process.env.CI || !SELF) return null;
+	const st = readJson(UPDATE_STATE, {});
+	if (Date.now() - (st.checkedAt || 0) < 24 * 3600_000) return null;
+	try {
+		fs.accessSync(path.dirname(SELF), fs.constants.W_OK);
+	} catch {
+		return null;
+	}
+	return (async () => {
+		writeJson(UPDATE_STATE, {...st, checkedAt: Date.now()});
+		const m = await manifest(3000);
+		if (!newer(m.version, VERSION)) return null;
+		return updateTo(m);
+	})().catch(() => null);
+}
+async function update() {
+	let m;
+	try {
+		m = await manifest(10_000);
+	} catch (e) {
+		die(`could not read ${MANIFEST} (${e.message})`);
+	}
+	writeJson(UPDATE_STATE, {...readJson(UPDATE_STATE, {}), checkedAt: Date.now()});
+	if (!newer(m.version, VERSION)) return say(`arcline ${VERSION} is the latest.`);
+	try {
+		say(`${green('Updated')} arcline ${VERSION} -> ${await updateTo(m)}`);
+	} catch (e) {
+		die(e.message);
+	}
+}
+
 // ---------------------------------------------------------------- main
 const parse = (argv) => {
 	const a = {_: []};
 	for (let i = 0; i < argv.length; i++) {
 		const s = argv[i];
 		if (s === '-o' || s === '--out' || s === '--entry') a[s.replace(/^-+/, '')] = argv[++i];
+		else if (s === '-y') a.yes = true;
 		else if (s.startsWith('--')) a[s.slice(2)] = true;
 		else a._.push(s);
 	}
@@ -271,18 +391,22 @@ const HELP = `${bold('arcline')} ${dim(VERSION)}: render videos made with code o
   arcline render [path]      render a folder, or its scene.mjs / video.json
       -o, --out <file>       where to save the mp4 (default: <folder>.mp4)
       --entry <file>         the entry file, when the folder has several
+      -y, --yes              upload a new folder without asking (lists its files first)
   arcline credits            your balance
   arcline logout             forget the key on this computer
+  arcline update             update now (it checks once a day by itself; ARCLINE_NO_UPDATE=1 turns that off)
 
 Renders are charged in credits for what they use. ${dim(ORIGIN)}`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 const args = parse(rest);
+const pendingUpdate = cmd === 'update' || cmd === '--version' || cmd === '-v' ? null : autoUpdate();
 try {
 	if (cmd === 'login') await login();
 	else if (cmd === 'render') await render(args);
 	else if (cmd === 'credits' || cmd === 'whoami') await credits();
 	else if (cmd === 'logout') logout();
+	else if (cmd === 'update') await update();
 	else if (cmd === '--version' || cmd === '-v') console.log(VERSION);
 	else {
 		say(HELP);
@@ -290,4 +414,8 @@ try {
 	}
 } catch (e) {
 	die(e.message);
+}
+if (pendingUpdate) {
+	const v = await Promise.race([pendingUpdate, sleep(4000).then(() => null)]);
+	if (v) say(dim(`arcline updated itself: ${VERSION} -> ${v}`));
 }

@@ -1,10 +1,13 @@
 #!/bin/sh
 # Arcline CLI installer: curl -fsSL https://arcline.video/install.sh | sh
 # Puts `arcline` in ~/.arcline/bin and adds that folder to your PATH. Needs Node.js 18 or newer.
+#
+# What gets installed is named in https://arcline.video/cli/latest.json (version, url, sha256): the file comes from
+# the lizard-build/arcline-cli GitHub release and is installed only if its sha256 matches, so a release changed on
+# GitHub alone can't reach anyone. The CLI updates itself the same way.
 set -eu
-REPO="lizard-build/arcline-cli"
+ORIGIN="${ARCLINE_URL:-https://arcline.video}"
 DIR="${ARCLINE_HOME:-$HOME/.arcline}/bin"
-URL="https://github.com/$REPO/releases/latest/download/arcline.mjs"
 
 say() { printf '%s\n' "$*" >&2; }
 fail() { say "Error: $*"; exit 1; }
@@ -15,11 +18,19 @@ major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 
 mkdir -p "$DIR"
 tmp="$DIR/.arcline.$$"
-if command -v curl >/dev/null 2>&1; then curl -fsSL "$URL" -o "$tmp"
-elif command -v wget >/dev/null 2>&1; then wget -qO "$tmp" "$URL"
-else fail "need curl or wget"; fi
-head -1 "$tmp" | grep -q '^#!/usr/bin/env node' || { rm -f "$tmp"; fail "the download is not the Arcline CLI"; }
-chmod +x "$tmp" && mv "$tmp" "$DIR/arcline"
+trap 'rm -f "$tmp"' EXIT
+# Node does the download and the check: same on macOS and Linux, no sha256sum needed.
+ARCLINE_MANIFEST="$ORIGIN/cli/latest.json" ARCLINE_OUT="$tmp" node --input-type=module -e '
+const m = await (await fetch(process.env.ARCLINE_MANIFEST)).json();
+if (!/^https:\/\/github\.com\/lizard-build\/arcline-cli\/releases\/download\//.test(m.url) || !/^[0-9a-f]{64}$/.test(m.sha256)) throw new Error("bad manifest");
+const r = await fetch(m.url);
+if (!r.ok) throw new Error(`download failed: HTTP ${r.status}`);
+const buf = Buffer.from(await r.arrayBuffer());
+const sum = (await import("node:crypto")).createHash("sha256").update(buf).digest("hex");
+if (sum !== m.sha256) throw new Error(`sha256 mismatch (${sum}): not installing`);
+(await import("node:fs")).writeFileSync(process.env.ARCLINE_OUT, buf, {mode: 0o755});
+' || fail "could not download the Arcline CLI"
+mv "$tmp" "$DIR/arcline"
 
 case ":$PATH:" in
   *":$DIR:"*) ;;
