@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -308,10 +308,12 @@ async function render(args) {
 		if (tty) process.stderr.write('\r\x1b[2K');
 		if (st.status !== 'done') die(`the render failed: ${st.error || st.status}${st.credits ? ` (${st.credits} credits used)` : ''}`);
 		const r = await fetch(st.video || `${ORIGIN}/api/v1/projects/${proj.id}/renders/${rn.id}/video.mp4`, {headers: st.video ? {} : {Authorization: `Bearer ${proj.key}`}});
-		if (!r.ok) die(`could not download the video (HTTP ${r.status}). Link: ${st.link}`);
+		if (!r.ok) die(`could not download the video (HTTP ${r.status}). Link: ${st.share || st.link}`);
 		fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
 		say(`${green('Done')} ${bold(path.relative(process.cwd(), out) || out)} ${dim(`${st.seconds ? `${Number(st.seconds).toFixed(1)} s video, ` : ''}${secs} s, ${st.credits ?? 0} credits`)}`);
-		if (st.link) say(dim(st.link));
+		// The render's own link: opens only this video, safe to send to anyone.
+		if (st.share) say(`Share: ${st.share}`);
+		else if (st.link) say(dim(st.link));
 		return;
 	}
 }
