@@ -5,6 +5,7 @@
 # What gets installed is named in https://arcline.video/cli/latest.json (version, url, sha256): the file comes from
 # the lizard-build/arcline-cli GitHub release and is installed only if its sha256 matches, so a release changed on
 # GitHub alone can't reach anyone. The CLI updates itself the same way.
+# What it does, what it touches and how to check it: https://arcline.video/cli/security.md
 set -eu
 ORIGIN="${ARCLINE_URL:-https://arcline.video}"
 DIR="${ARCLINE_HOME:-$HOME/.arcline}/bin"
@@ -17,6 +18,7 @@ major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 [ "$major" -ge 18 ] 2>/dev/null || fail "Arcline needs Node.js 18 or newer (you have $(node -v))."
 
 mkdir -p "$DIR"
+chmod 700 "$(dirname "$DIR")" # ~/.arcline holds your keys: only you
 tmp="$DIR/.arcline.$$"
 trap 'rm -f "$tmp"' EXIT
 # Node does the download and the check: same on macOS and Linux, no sha256sum needed.

@@ -8,6 +8,9 @@ arcline login                 # sign in with Google in the browser
 arcline render my-video/      # -> my-video.mp4
 ```
 
+**Is it safe to install?** [SECURITY.md](SECURITY.md) says exactly what the installer and the CLI do, what they
+touch and how to check them (`arcline verify`). Also at https://arcline.video/cli/security.md.
+
 Needs Node.js 18 or newer. One file, no dependencies: the installer puts it in `~/.arcline/bin/arcline`.
 
 ## Commands
@@ -18,6 +21,7 @@ Needs Node.js 18 or newer. One file, no dependencies: the installer puts it in `
 | `arcline render [path]` | Uploads a project folder and renders it in the cloud, with progress, then saves the mp4 (`-o file.mp4`, default `<folder>.mp4`). The path may be the folder or its `scene.mjs` / `video.json`; `--entry <file>` picks one. |
 | `arcline credits` | Your balance. |
 | `arcline logout` | Forgets the key on this computer. Keys can also be revoked on arcline.video. |
+| `arcline verify` | Checks the installed file's sha256 against its GitHub release and arcline.video's manifest. |
 | `arcline update` | Updates now. It also updates itself, checking at most once a day (`ARCLINE_NO_UPDATE=1` turns that off). |
 
 A project is a folder with a 2D scene (`scene.mjs`) or a web-page or three.js film (`video.json` + its page).

@@ -6,6 +6,9 @@
 //   arcline credits               your balance
 //   arcline logout                forget the key on this computer
 //   arcline update                update now (it also updates itself, checking at most once a day)
+//   arcline verify                check this file against its GitHub release and arcline.video's manifest
+//
+// What it does, what it touches and how to check it: SECURITY.md (https://arcline.video/cli/security.md).
 //
 // One file, no dependencies, Node 18+. Install: curl -fsSL https://arcline.video/install.sh | sh
 // Updates: https://arcline.video/cli/latest.json names the version and the sha256 of its file; the file comes from
@@ -19,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -46,6 +49,9 @@ const readJson = (f, d) => {
 };
 const writeJson = (f, v) => {
 	fs.mkdirSync(path.dirname(f), {recursive: true, mode: 0o700});
+	try {
+		fs.chmodSync(HOME, 0o700); // the keys live here: only you
+	} catch {}
 	fs.writeFileSync(f, JSON.stringify(v, null, 2), {mode: 0o600});
 };
 
@@ -373,6 +379,39 @@ async function update() {
 	}
 }
 
+// Is this file the published one? sha256 of itself vs its version's GitHub release and the manifest.
+async function verify() {
+	if (!SELF) die('cannot find this file on disk');
+	const mine = crypto.createHash('sha256').update(fs.readFileSync(SELF)).digest('hex');
+	const rel = `https://github.com/lizard-build/arcline-cli/releases/download/v${VERSION}/arcline.mjs`;
+	say(`file     ${SELF}`);
+	say(`version  ${VERSION}`);
+	say(`sha256   ${mine}`);
+	let ok = true;
+	try {
+		const r = await fetch(rel, {signal: AbortSignal.timeout(20_000)});
+		if (!r.ok) throw new Error(`HTTP ${r.status}`);
+		const theirs = crypto.createHash('sha256').update(Buffer.from(await r.arrayBuffer())).digest('hex');
+		say(`release  ${theirs === mine ? green('matches') : red(`DIFFERENT (${theirs})`)}  ${dim(rel)}`);
+		ok &&= theirs === mine;
+	} catch (e) {
+		say(`release  ${red(`could not check (${e.message})`)}  ${dim(rel)}`);
+		ok = false;
+	}
+	try {
+		const m = await manifest(10_000);
+		if (m.version === VERSION) {
+			say(`manifest ${m.sha256 === mine ? green('matches') : red(`DIFFERENT (${m.sha256})`)}  ${dim(MANIFEST)}`);
+			ok &&= m.sha256 === mine;
+		} else say(`manifest ${dim(`names ${m.version}${newer(m.version, VERSION) ? ' (newer: arcline update)' : ''}, not this version`)}  ${dim(MANIFEST)}`);
+	} catch (e) {
+		say(`manifest ${red(`could not check (${e.message})`)}`);
+	}
+	say(ok ? green('This is the published Arcline CLI.') : red('This file is NOT the published one, or could not be checked.'));
+	say(dim('What it does and touches: https://arcline.video/cli/security.md'));
+	if (!ok) process.exit(1);
+}
+
 // ---------------------------------------------------------------- main
 const parse = (argv) => {
 	const a = {_: []};
@@ -395,18 +434,20 @@ const HELP = `${bold('arcline')} ${dim(VERSION)}: render videos made with code o
   arcline credits            your balance
   arcline logout             forget the key on this computer
   arcline update             update now (it checks once a day by itself; ARCLINE_NO_UPDATE=1 turns that off)
+  arcline verify             check this file is the published one (sha256 vs GitHub release and arcline.video)
 
 Renders are charged in credits for what they use. ${dim(ORIGIN)}`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 const args = parse(rest);
-const pendingUpdate = cmd === 'update' || cmd === '--version' || cmd === '-v' ? null : autoUpdate();
+const pendingUpdate = ['update', 'verify', '--version', '-v'].includes(cmd) ? null : autoUpdate();
 try {
 	if (cmd === 'login') await login();
 	else if (cmd === 'render') await render(args);
 	else if (cmd === 'credits' || cmd === 'whoami') await credits();
 	else if (cmd === 'logout') logout();
 	else if (cmd === 'update') await update();
+	else if (cmd === 'verify') await verify();
 	else if (cmd === '--version' || cmd === '-v') console.log(VERSION);
 	else {
 		say(HELP);
