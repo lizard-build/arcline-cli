@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -71,7 +71,8 @@ const api = async (method, p, {key, body, raw, type, ok = [200]} = {}) => {
 	try {
 		r = await fetch(p.startsWith('http') ? p : ORIGIN + p, {method, headers, body: data, redirect: 'follow'});
 	} catch (e) {
-		die(`could not reach ${ORIGIN} (${e.cause?.code || e.message})`);
+		// status 0: no answer at all. Callers waiting on something retry it like a 5xx; others show it.
+		throw Object.assign(new Error(`could not reach ${ORIGIN} (${e.cause?.code || e.message})`), {status: 0});
 	}
 	const text = await r.text();
 	let j = null;
@@ -115,6 +116,7 @@ async function login() {
 		try {
 			r = await api('GET', `/api/cli/login/${s.code}`, {ok: [200, 202]});
 		} catch (e) {
+			if (e.status === 0 || e.status >= 500) continue; // a restart or a blip: keep waiting until it expires
 			say('');
 			die(e.message);
 		}
@@ -291,7 +293,7 @@ async function render(args) {
 		try {
 			st = (await api('GET', `/api/v1/projects/${proj.id}/renders/${rn.id}`, {key: proj.key})).data;
 		} catch (e) {
-			if (e.status >= 500) continue;
+			if (e.status === 0 || e.status >= 500) continue;
 			die(e.message);
 		}
 		const secs = Math.round((Date.now() - t0) / 1000);
