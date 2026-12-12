@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.4';
 const ORIGIN = (process.env.ARCLINE_URL || 'https://arcline.video').replace(/\/+$/, '');
 const HOME = process.env.ARCLINE_HOME || path.join(os.homedir(), '.arcline');
 const CONFIG = path.join(HOME, 'config.json');
@@ -34,6 +34,8 @@ const tty = process.stderr.isTTY;
 const c = (n) => (s) => (tty ? `\x1b[${n}m${s}\x1b[0m` : String(s));
 const dim = c(2), bold = c(1), green = c(32), red = c(31), violet = c(35);
 const say = (s = '') => process.stderr.write(`${s}\n`);
+// Text from the server, before it is printed: no escape sequences or control characters that could rewrite the terminal.
+const clean = (t) => String(t ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
 const die = (msg, code = 1) => {
 	say(red(`Error: ${msg}`));
 	process.exit(code);
@@ -80,7 +82,7 @@ const api = async (method, p, {key, body, raw, type, ok = [200]} = {}) => {
 		j = text ? JSON.parse(text) : null;
 	} catch {}
 	if (!ok.includes(r.status)) {
-		const e = new Error(j?.error || `${method} ${p}: HTTP ${r.status}`);
+		const e = new Error(clean(j?.error) || `${method} ${p}: HTTP ${r.status}`);
 		e.status = r.status;
 		throw e;
 	}
@@ -95,8 +97,17 @@ const needKey = () => {
 };
 
 // ---------------------------------------------------------------- login
+// Opens only Arcline's own approval page, never a scheme or host the server chose; on Windows without cmd.exe,
+// which would read &, | and ^ in the URL as commands.
 const openUrl = (u) => {
-	const cmd = process.platform === 'darwin' ? ['open', [u]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : ['xdg-open', [u]];
+	let url;
+	try {
+		url = new URL(u);
+	} catch {
+		return;
+	}
+	if (url.origin !== new URL(ORIGIN).origin || url.pathname !== '/api/cli/approve' || url.href !== u || !/^[\w:/.?=&%-]+$/.test(u)) return;
+	const cmd = process.platform === 'darwin' ? ['open', [u]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', u]] : ['xdg-open', [u]];
 	try {
 		const ch = spawn(cmd[0], cmd[1], {stdio: 'ignore', detached: true});
 		ch.on('error', () => {});
@@ -106,7 +117,7 @@ const openUrl = (u) => {
 
 async function login() {
 	const {data: s} = await api('POST', '/api/cli/login', {body: {name: `Arcline CLI on ${os.hostname()}`}});
-	say(`Open this page and allow the sign-in:\n\n  ${bold(s.url)}\n\nCode: ${violet(bold(s.userCode))}\n`);
+	say(`Open this page and allow the sign-in:\n\n  ${bold(clean(s.url))}\n\nCode: ${violet(bold(clean(s.userCode)))}\n`);
 	openUrl(s.url);
 	const until = Date.now() + s.expiresIn * 1000;
 	process.stderr.write(dim('Waiting for the browser...'));
@@ -122,7 +133,7 @@ async function login() {
 		}
 		if (r.status === 200) {
 			writeJson(CONFIG, {key: r.data.key, user: r.data.user, origin: ORIGIN});
-			say(`\r${green('Signed in')} as ${bold(r.data.user.name)}${r.data.user.email ? ` (${r.data.user.email})` : ''}.          `);
+			say(`\r${green('Signed in')} as ${bold(clean(r.data.user.name))}${r.data.user.email ? ` (${clean(r.data.user.email)})` : ''}.          `);
 			return;
 		}
 	}
@@ -132,7 +143,7 @@ async function login() {
 
 async function credits() {
 	const {data} = await api('GET', '/api/cli/me', {key: needKey()}).catch((e) => die(e.message));
-	say(`${bold(data.user.name)}${data.user.email ? dim(` (${data.user.email})`) : ''}`);
+	say(`${bold(clean(data.user.name))}${data.user.email ? dim(` (${clean(data.user.email)})`) : ''}`);
 	say(`${bold(Number(data.balance).toFixed(2))} credits ${dim('(1 credit = $0.01)')}`);
 }
 
@@ -306,13 +317,13 @@ async function render(args) {
 			continue;
 		}
 		if (tty) process.stderr.write('\r\x1b[2K');
-		if (st.status !== 'done') die(`the render failed: ${st.error || st.status}${st.credits ? ` (${st.credits} credits used)` : ''}`);
+		if (st.status !== 'done') die(`the render failed: ${clean(st.error || st.status)}${st.credits ? ` (${st.credits} credits used)` : ''}`);
 		const r = await fetch(st.video || `${ORIGIN}/api/v1/projects/${proj.id}/renders/${rn.id}/video.mp4`, {headers: st.video ? {} : {Authorization: `Bearer ${proj.key}`}});
-		if (!r.ok) die(`could not download the video (HTTP ${r.status}). Link: ${st.share || st.link}`);
+		if (!r.ok) die(`could not download the video (HTTP ${r.status}). Link: ${clean(st.share || st.link)}`);
 		fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
 		say(`${green('Done')} ${bold(path.relative(process.cwd(), out) || out)} ${dim(`${st.seconds ? `${Number(st.seconds).toFixed(1)} s video, ` : ''}${secs} s, ${st.credits ?? 0} credits`)}`);
 		// The render's own link: opens only this video, safe to send to anyone.
-		if (st.share) say(`Share: ${st.share}`);
+		if (st.share) say(`Share: ${clean(st.share)}`);
 		else if (st.link) say(dim(st.link));
 		return;
 	}
@@ -333,7 +344,10 @@ const SELF = (() => {
 })();
 // Downloads the manifest's version, checks its sha256 and replaces this file. Returns the new version or null.
 async function updateTo(m) {
-	if (!SELF || !/^\d+\.\d+\.\d+$/.test(m.version) || !/^[0-9a-f]{64}$/.test(m.sha256) || !/^https:\/\/github\.com\/lizard-build\/arcline-cli\/releases\/download\//.test(m.url))
+	// Exactly this version's release file of lizard-build/arcline-cli. The parsed URL must be the same string: fetch
+	// would resolve "../" or "%2e%2e" to another repository while a prefix check still passed.
+	const want = `https://github.com/lizard-build/arcline-cli/releases/download/v${m.version}/arcline.mjs`;
+	if (!SELF || !/^\d+\.\d+\.\d+$/.test(m.version) || !/^[0-9a-f]{64}$/.test(m.sha256) || m.url !== want || new URL(m.url).href !== want)
 		throw new Error('the update manifest is not valid');
 	const r = await fetch(m.url, {signal: AbortSignal.timeout(30_000)});
 	if (!r.ok) throw new Error(`download failed (HTTP ${r.status})`);
